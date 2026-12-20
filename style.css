@@ -981,6 +981,42 @@ td strong {
     border-block-start: 1px solid var(--line);
 }
 
+.support-layout {
+    justify-content: center;
+    gap: 7cqw;
+}
+
+.support-layout h2 {
+    font-size: 10cqw;
+}
+
+.support-icons {
+    display: grid;
+    grid-template-columns: repeat(5, 12cqw);
+    gap: 5cqw;
+}
+
+.support-icons img {
+    display: block;
+    inline-size: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+}
+
+.support-upcoming {
+    position: relative;
+}
+
+.support-upcoming img {
+    scale: 1.18;
+}
+
+.support-upcoming svg {
+    position: absolute;
+    inset: 5% 5% auto auto;
+    inline-size: 20%;
+}
+
 .subscribe-layout {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1714,6 +1750,10 @@ td strong {
 
     .stagger > :nth-child(4) {
         animation-range-start: entry 26%;
+    }
+
+    .stagger > .support-upcoming {
+        animation-range-start: entry 33%;
     }
 
     .progress {
@@ -2653,6 +2693,15 @@ dialog p {
         inset-block-start: 24cqw;
         inset-inline-end: 7cqw;
         font-size: 18cqw;
+    }
+
+    .support-layout h2 {
+        font-size: 13cqw;
+    }
+
+    .support-icons {
+        grid-template-columns: repeat(3, min(22cqw, 15dvh));
+        gap: 7cqw;
     }
 
     .subscribe-layout {
