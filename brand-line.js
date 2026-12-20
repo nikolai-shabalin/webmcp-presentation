@@ -11,7 +11,29 @@
   const COUNT = 240;
   const random = (min, max) => min + Math.random() * (max - min);
   const mix = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
   const ease = t => t * t * t * (t * (t * 6 - 15) + 10);
+  // Underdamped spring: the tip arrives late, overshoots, then rings down.
+  function spring(time, zeta, omega) {
+    if (time <= 0) return 0;
+    const z = Math.min(.92, Math.max(.05, zeta));
+    const wd = omega * Math.sqrt(1 - z * z);
+    const decay = Math.exp(-z * omega * time);
+    return 1 - decay * (Math.cos(wd * time) + (z * omega / wd) * Math.sin(wd * time));
+  }
+  function pixelNormal(list, i) {
+    const a = list[Math.max(0, i - 1)];
+    const b = list[Math.min(COUNT - 1, i + 1)];
+    const dx = (b.x - a.x) * width;
+    const dy = (b.y - a.y) * height;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: -dy / len, y: dx / len };
+  }
+  function offsetNormal(list, i) {
+    const n = pixelNormal(list, i);
+    const scale = Math.min(width, height);
+    return { x: n.x * scale / width, y: n.y * scale / height };
+  }
   const source = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   source.setAttribute('d', 'M2124.69 247.519C1914.69 45.2036 950.452 -65.3526 654.277 63.612C418.93 166.09 563.525 380.716 841.508 490.635C1543.12 768.063 2154.03 493.548 1283.2 247.519C412.368 1.48999 125.58 325.512 5.2023 423.957');
   const length = source.getTotalLength();
@@ -69,13 +91,45 @@
         return { x: r * Math.cos(a * turns), y: r * Math.sin(a * turns) };
       }
       if (kind === 'infinity') return { x: .5 * Math.cos(a), y: .26 * Math.sin(2 * a) };
+      if (kind === 'lash') {
+        const curl = Math.max(0, (t - .46) / .54);
+        const radius = .24 * curl * (1.08 - .78 * curl);
+        const turns = 2.2;
+        return {
+          x: mix(-.62, .3, t ** .82) + radius * Math.cos(TAU * turns * curl),
+          y: .07 * Math.sin(t * Math.PI) + radius * .9 * Math.sin(TAU * turns * curl)
+        };
+      }
+      if (kind === 'wave') {
+        const env = Math.sin(Math.PI * t) ** .7;
+        return {
+          x: mix(-.58, .58, t),
+          y: env * mix(.04, .36, t ** 1.2) * Math.sin(TAU * mix(.7, 5.4, t ** 1.4))
+        };
+      }
+      if (kind === 'ribbon') return {
+        x: mix(-.56, .56, t),
+        y: .2 * Math.sin(a) + (.045 + .11 * t) * Math.sin(a * 5.5 + phase)
+      };
+      if (kind === 'lissajous') return {
+        x: .48 * Math.sin((lobes - 1) * a + phase),
+        y: .32 * Math.sin(lobes * a)
+      };
+      if (kind === 'lasso') {
+        if (t < .64) {
+          const spin = t / .64 * TAU;
+          return { x: -.06 + .22 * Math.cos(spin), y: .16 * Math.sin(spin) };
+        }
+        const tail = (t - .64) / .36;
+        return { x: mix(.16, .58, tail), y: mix(0, .24, tail ** 1.15) };
+      }
       return { x: mix(-.55, .55, t) + .2 * Math.sin(a * lobes), y: .24 * Math.cos(a * lobes) + .07 * Math.sin(a) };
     });
     return resample(raw);
   }
 
   function chooseShape() {
-    if (!bag.length) bag = ['brand', 'heart', 'ouroboros', 'spiral', 'curls', 'infinity'];
+    if (!bag.length) bag = ['brand', 'heart', 'ouroboros', 'spiral', 'curls', 'infinity', 'lash', 'wave', 'ribbon', 'lissajous', 'lasso'];
     const options = bag.filter(kind => kind !== lastShape);
     const kind = options[Math.floor(Math.random() * options.length)] || bag[0];
     bag.splice(bag.indexOf(kind), 1);
@@ -100,15 +154,20 @@
     return list.map(p => ({ x: p.x - x, y: p.y - y }));
   }
 
-  function settle(now) {
-    rest = { points, start: now };
+  function livelyShape(kind) {
+    return kind === 'lash' || kind === 'wave' || kind === 'ribbon' || kind === 'lasso' || kind === 'lissajous';
+  }
+
+  function settle(now, impulse = 0) {
+    rest = { points, start: now, impulse };
   }
 
   function sample(now) {
     if (!transition) {
       if (!rest || motion.matches) return;
       const elapsed = Math.max(0, now - rest.start);
-      const phase = (elapsed / (lastShape === 'heart' ? 4800 : 7500)) % 1;
+      const lively = livelyShape(lastShape);
+      const phase = (elapsed / (lastShape === 'heart' ? 4800 : lively ? 3400 : 7500)) % 1;
       const fade = ease(Math.min(1, elapsed / 1800));
       // Under 1% expansion: a soft double pulse for the heart, slow breathing elsewhere.
       const pulse = (.5 + .5 * Math.cos(TAU * (phase - .24))) ** 24
@@ -118,24 +177,67 @@
         : .008 * (.5 - .5 * Math.cos(TAU * phase)));
       const cx = rest.points.reduce((sum, p) => sum + p.x, 0) / COUNT;
       const cy = rest.points.reduce((sum, p) => sum + p.y, 0) / COUNT;
-      points = rest.points.map(p => ({
-        x: cx + (p.x - cx) * (1 + expansion),
-        y: cy + (p.y - cy) * (1 + expansion)
-      }));
+      const amp = lively ? .014 : lastShape === 'heart' ? .0045 : .007;
+      const waves = lively ? 2.6 : 1.35;
+      const kick = rest.impulse * Math.exp(-elapsed / 420);
+      points = rest.points.map((p, i) => {
+        const u = i / (COUNT - 1);
+        const n = offsetNormal(rest.points, i);
+        const travel = Math.sin(u * TAU * waves - phase * TAU * (lively ? 1.7 : .75));
+        const sway = travel * amp * (.2 + .8 * u * u);
+        const flick = Math.sin(elapsed / 150 - u * 8) * kick * u ** 3;
+        return {
+          x: cx + (p.x - cx) * (1 + expansion) + n.x * (sway + flick),
+          y: cy + (p.y - cy) * (1 + expansion) + n.y * (sway + flick)
+        };
+      });
       return;
     }
     const t = Math.min(1, (now - transition.start) / transition.duration);
-    const progress = ease(t);
-    // A travelling bend gives the strand a little elasticity while it changes shape.
-    const bend = Math.sin(Math.PI * t) * transition.bend;
-    points = transition.from.map((p, i) => ({
-      x: mix(p.x, transition.to[i].x, progress) + Math.sin(i / COUNT * TAU + t * TAU) * bend * height / width,
-      y: mix(p.y, transition.to[i].y, progress) + Math.cos(i / COUNT * TAU + t * TAU) * bend
-    }));
+    const mode = transition.mode;
+    points = transition.from.map((from, i) => {
+      const to = transition.to[i];
+      const u = i / (COUNT - 1);
+      if (mode === 'whip') {
+        const delay = u ** 1.15 * .55;
+        const local = clamp((t - delay) / (1 - delay), 0, 1);
+        const time = local * mix(5.5, 9.5, u * u);
+        const zeta = mix(.78, .16, u ** 1.6);
+        const omega = mix(2.4, 4.2, u);
+        const along = spring(time, zeta, omega);
+        const over = clamp(along - 1, -.35, .7);
+        const progress = along > 1 ? 1 + over : along;
+        const front = t / .62;
+        const sigma = mix(.11, .032, u * u);
+        const delta = (front - u) / sigma;
+        const crack = Math.exp(-.5 * delta * delta) * transition.crack * (.15 + .85 * u * u);
+        const n = offsetNormal(transition.to, i);
+        return {
+          x: mix(from.x, to.x, progress) + n.x * transition.side * crack,
+          y: mix(from.y, to.y, progress) + n.y * transition.side * crack
+        };
+      }
+      const progress = ease(t);
+      if (mode === 'ripple') {
+        const wobble = Math.sin(u * TAU * 2.5 - t * TAU * 2.2) * Math.sin(Math.PI * t);
+        const n = offsetNormal(transition.to, i);
+        const amp = transition.bend * (.35 + u);
+        return {
+          x: mix(from.x, to.x, progress) + n.x * wobble * amp,
+          y: mix(from.y, to.y, progress) + n.y * wobble * amp
+        };
+      }
+      const bend = Math.sin(Math.PI * t) * transition.bend;
+      return {
+        x: mix(from.x, to.x, progress) + Math.sin(u * TAU + t * TAU) * bend * height / width,
+        y: mix(from.y, to.y, progress) + Math.cos(u * TAU + t * TAU) * bend
+      };
+    });
     if (t === 1) {
       points = normalize(transition.to);
+      const impulse = mode === 'whip' ? transition.impulse : 0;
       transition = null;
-      settle(now);
+      settle(now, impulse);
       canvas.dataset.moving = 'false';
     }
   }
@@ -151,14 +253,31 @@
     const axis = Math.random() < .5 ? 'x' : 'y';
     const direction = Math.random() < .5 ? -1 : 1;
     if (wrap) to.forEach(p => { p[axis] += direction; });
+    let mode = 'morph';
+    if (!motion.matches) {
+      const roll = Math.random();
+      if (!wrap) mode = roll < .62 ? 'whip' : roll < .88 ? 'ripple' : 'morph';
+      else mode = roll < .55 ? 'ripple' : 'morph';
+    }
+    const duration = mode === 'whip' ? random(1200, 1900) : mode === 'ripple' ? random(1600, 2500) : random(2200, 3400);
     canvas.dataset.shape = kind;
-    canvas.dataset.route = wrap ? `wrap-${axis}` : 'morph';
+    canvas.dataset.route = wrap ? `wrap-${axis}` : mode;
     if (motion.matches) {
       points = normalize(to);
       transition = null;
       canvas.dataset.moving = 'false';
     } else {
-      transition = { from: points, to, start: now, duration: random(2400, 3600), bend: random(.012, .04) };
+      transition = {
+        from: points,
+        to,
+        start: now,
+        duration,
+        mode,
+        bend: mode === 'ripple' ? random(.04, .09) : random(.012, .04),
+        crack: random(.05, .11),
+        side: Math.random() < .5 ? -1 : 1,
+        impulse: random(.04, .09)
+      };
       canvas.dataset.moving = 'true';
     }
     requestDraw();
