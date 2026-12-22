@@ -122,8 +122,8 @@
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (event.code === 'Space' && event.target.closest('button, a, video')) return;
     const navigation = {
-      ArrowDown: currentIndex + 1, PageDown: currentIndex + 1,
-      ArrowUp: currentIndex - 1, PageUp: currentIndex - 1,
+      ArrowDown: currentIndex + 1, ArrowRight: currentIndex + 1, PageDown: currentIndex + 1,
+      ArrowUp: currentIndex - 1, ArrowLeft: currentIndex - 1, PageUp: currentIndex - 1,
       Home: 0, End: slides.length - 1,
       Space: currentIndex + (event.shiftKey ? -1 : 1)
     };
